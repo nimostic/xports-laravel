@@ -4,503 +4,371 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use MongoDB\BSON\ObjectId;
 
 class UserController extends Controller
 {
+    // 1. POST /users
+    // Register a new user
     public function store(Request $request)
-{
-    $data = $request->validate([
-        'email' => 'required|email',
-        'displayName' => 'nullable|string',
-        'photoURL' => 'nullable|url',
-    ]);
-
-    $collection = DB::connection('mongodb')
-        ->getCollection('users');
-
-    $existingUser = $collection->findOne([
-        'email' => $data['email']
-    ]);
-
-    if ($existingUser) {
-        return response()->json([
-            'message' => 'User already exists'
-        ], 409);
-    }
-
-    $data['role'] = 'user';
-    $data['createdAt'] = now();
-    $data['status'] = 'pending';
-
-    $result = $collection->insertOne($data);
-
-    return response()->json([
-        'message' => 'User created successfully',
-        'insertedId' => (string) $result->getInsertedId()
-    ], 201);
-}
-
-   public function role(Request $request)
-{
-    $email = $request->attributes->get('firebase_email');
-
-    $user = DB::connection('mongodb')
-        ->getCollection('users')
-        ->findOne(['email' => $email]);
-
-    if (!$user) {
-        return response()->json([
-            'message' => 'User not found'
-        ], 404);
-    }
-
-    return response()->json([
-        'role' => $user['role'] ?? null,
-        'status' => $user['status'] ?? null
-    ]);
-}
-public function index(Request $request)
-{
-    $email = $request->attributes->get('firebase_email');
-
-    $collection = DB::connection('mongodb')->getCollection('users');
-
-    // Check admin permission
-    $admin = $collection->findOne([
-        'email' => $email,
-        'role' => 'admin',
-    ]);
-
-    if (!$admin) {
-        return response()->json([
-            'message' => 'Forbidden access'
-        ], 403);
-    }
-
-    // Search users
-    $searchText = $request->query('searchText');
-
-    $query = [];
-
-    if ($searchText) {
-        $safeSearch = preg_quote($searchText);
-
-        $query['$or'] = [
-            [
-                'displayName' => [
-                    '$regex' => $safeSearch,
-                    '$options' => 'i'
-                ]
-            ],
-            [
-                'email' => [
-                    '$regex' => $safeSearch,
-                    '$options' => 'i'
-                ]
-            ],
-        ];
-    }
-
-    $users = $collection->find($query, [
-        'sort' => [
-            'status' => -1,
-            'createdAt' => -1
-        ]
-    ]);
-
-    return response()->json(iterator_to_array($users));
-}
- 
-public function updateRole(Request $request, string $id)
-{
-    $email = $request->attributes->get('firebase_email');
-
-    $collection = DB::connection('mongodb')->getCollection('users');
-
-    // Check admin
-    $admin = $collection->findOne([
-        'email' => $email,
-        'role' => 'admin',
-    ]);
-
-    if (!$admin) {
-        return response()->json([
-            'message' => 'Forbidden access'
-        ], 403);
-    }
-
-    // Validate role
-    $data = $request->validate([
-        'role' => 'required|in:user,creator,admin',
-    ]);
-
-    try {
-        $objectId = new \MongoDB\BSON\ObjectId($id);
-
-        $user = $collection->findOne([
-            '_id' => $objectId
+    {
+        $data = $request->validate([
+            'email' => 'required|email',
+            'displayName' => 'nullable|string',
+            'photoURL' => 'nullable|string',
         ]);
 
-        if (!$user) {
+        $collection = DB::connection('mongodb')->getCollection('users');
+
+        $existingUser = $collection->findOne([
+            'email' => $data['email'],
+        ]);
+
+        if ($existingUser) {
             return response()->json([
-                'message' => 'User not found'
-            ], 404);
+                'message' => 'user exists',
+            ]);
         }
 
-        $result = $collection->updateOne(
-            ['_id' => $objectId],
-            [
-                '$set' => [
-                    'role' => $data['role'],
-                    'status' => 'approved',
-                ]
-            ]
-        );
+        $data['role'] = 'user';
+        $data['createdAt'] = now();
+
+        $result = $collection->insertOne($data);
 
         return response()->json([
-            'message' => 'User role updated successfully',
-            'modifiedCount' => $result->getModifiedCount(),
+            'acknowledged' => $result->isAcknowledged(),
+            'insertedId' => (string) $result->getInsertedId(),
+        ]);
+    }
+
+    // 2. GET /users
+    // Get all users (Admin only)
+    public function index(Request $request)
+    {
+        $email = $request->attributes->get('firebase_email');
+
+        $collection = DB::connection('mongodb')->getCollection('users');
+
+        // Verify admin
+        $admin = $collection->findOne([
+            'email' => $email,
+            'role' => 'admin',
         ]);
 
-    } catch (\MongoDB\BSON\Exception\InvalidArgumentException $e) {
-        return response()->json([
-            'message' => 'Invalid user ID'
-        ], 400);
-    }
-}
-public function applyCreator(Request $request, string $email)
-{
-    // Firebase token theke logged-in user's email
-    $loggedInEmail = $request->attributes->get('firebase_email');
+        if (!$admin) {
+            return response()->json([
+                'message' => 'forbidden access',
+            ], 403);
+        }
 
-    // User nijer account thekei apply korte parbe
-    if (strtolower($loggedInEmail) !== strtolower($email)) {
-        return response()->json([
-            'message' => 'You can only apply for your own account'
-        ], 403);
-    }
-
-    $collection = DB::connection('mongodb')->getCollection('users');
-
-    $result = $collection->updateOne(
-        ['email' => $loggedInEmail],
-        ['$set' => ['status' => 'pending_creator']]
-    );
-
-    if ($result->getMatchedCount() === 0) {
-        return response()->json([
-            'message' => 'User not found'
-        ], 404);
-    }
-
-    return response()->json([
-        'message' => 'Creator application submitted successfully',
-        'modifiedCount' => $result->getModifiedCount()
-    ]);
-}
-
-public function topPerformers()
-{
-    $collection = DB::connection('mongodb')
-        ->getCollection('contests');
-
-    $result = $collection->aggregate([
-        [
-            '$match' => [
-                'winnerEmail' => [
-                    '$exists' => true,
-                    '$ne' => ''
-                ]
-            ]
-        ],
-        [
-            '$group' => [
-                '_id' => '$winnerEmail',
-                'name' => ['$first' => '$winnerName'],
-                'photo' => ['$first' => '$winnerPhoto'],
-                'totalWins' => ['$sum' => 1],
-                'totalEarnings' => [
-                    '$sum' => ['$toDouble' => '$prizeMoney']
-                ]
-            ]
-        ],
-        [
-            '$sort' => [
-                'totalWins' => -1,
-                'totalEarnings' => -1
-            ]
-        ],
-        [
-            '$limit' => 3
-        ]
-    ]);
-
-    return response()->json(iterator_to_array($result));
-}
-
-public function participate(Request $request)
-{
-    try {
-        $email = $request->query('email');
+        $searchText = $request->query('searchText');
 
         $query = [];
 
-        if ($email) {
-            $query = [
-                'participantEmail' => $email
+        if ($searchText) {
+            $query['$or'] = [
+                [
+                    'displayName' => [
+                        '$regex' => $searchText,
+                        '$options' => 'i',
+                    ],
+                ],
+                [
+                    'email' => [
+                        '$regex' => $searchText,
+                        '$options' => 'i',
+                    ],
+                ],
             ];
         }
 
-        $collection = DB::connection('mongodb')
-            ->getCollection('submissions');
-
-        $result = $collection->find($query, [
-            'sort' => ['deadline' => 1]
-        ]);
-
-        return response()->json(iterator_to_array($result));
-
-    } catch (\Throwable $e) {
-        return response()->json([
-            'message' => 'Internal server error'
-        ], 500);
-    }
-}
-
-public function winners(Request $request)
-{
-    try {
-        $email = $request->query('email');
-        $limit = $request->query('limit');
-
-        $query = [];
-
-        if ($email) {
-            $query['winnerEmail'] = $email;
-        } else {
-            $query['winnerEmail'] = [
-                '$exists' => true,
-                '$ne' => '',
-            ];
-        }
-
-        $options = [
-            'sort' => ['deadline' => -1],
-        ];
-
-        if ($limit !== null && is_numeric($limit)) {
-            $options['limit'] = (int) $limit;
-        }
-
-        $collection = DB::connection('mongodb')
-            ->getCollection('contests');
-
-        $result = $collection->find($query, $options);
-
-        return response()->json(
-            iterator_to_array($result, false)
-        );
-
-    } catch (\Throwable $error) {
-        return response()->json([
-            'message' => 'Internal Server Error',
-            'error' => $error->getMessage(),
-        ], 500);
-    }
-}
-
-public function declareWinner(Request $request, string $contestId)
-{
-    $data = $request->validate([
-        'participantEmail' => 'required|email',
-        'participantName' => 'required|string',
-        '_id' => 'required|string',
-        'participantPhoto' => 'nullable|string',
-    ]);
-
-    $loggedInEmail = $request->attributes->get('firebase_email');
-
-    $contestCollection = DB::connection('mongodb')
-        ->getCollection('contests');
-
-    $submissionsCollection = DB::connection('mongodb')
-        ->getCollection('submissions');
-
-    $contest = $contestCollection->findOne([
-        '_id' => new \MongoDB\BSON\ObjectId($contestId),
-    ]);
-
-    if (!$contest) {
-        return response()->json([
-            'message' => 'Contest not found',
-        ], 404);
-    }
-
-    // Check contest owner
-    if (strtolower($contest['ownerEmail']) !== strtolower($loggedInEmail)) {
-        return response()->json([
-            'message' => 'Forbidden: Only contest owner can declare winner',
-        ], 403);
-    }
-
-    $contestCollection->updateOne(
-        ['_id' => new \MongoDB\BSON\ObjectId($contestId)],
-        ['$set' => [
-            'winnerName' => $data['participantName'],
-            'winnerEmail' => $data['participantEmail'],
-            'winnerPhoto' => $data['participantPhoto'] ?? null,
-            'status' => 'completed',
-            'wonDate' => now(),
-        ]]
-    );
-
-    $result = $submissionsCollection->updateOne(
-        ['_id' => new \MongoDB\BSON\ObjectId($data['_id'])],
-        ['$set' => ['isWinner' => true]]
-    );
-
-    return response()->json([
-        'message' => 'Winner declared successfully',
-        'modifiedCount' => $result->getModifiedCount(),
-    ]);
-}
-
-
-public function showContest(string $id)
-{
-    try {
-        if (!preg_match('/^[a-f\d]{24}$/i', $id)) {
-            return response()->json([
-                'message' => 'Invalid contest ID',
-            ], 400);
-        }
-
-        $collection = DB::connection('mongodb')
-            ->getCollection('contests');
-
-        $result = $collection->find([
-            '_id' => new \MongoDB\BSON\ObjectId($id),
+        $users = $collection->find($query, [
+            'sort' => [
+                'status' => -1,
+                'createdAt' => -1,
+            ],
         ]);
 
         return response()->json(
-            iterator_to_array($result, false)
+            iterator_to_array($users, false)
         );
-
-    } catch (\Throwable $error) {
-        return response()->json([
-            'message' => 'Server error',
-            'error' => $error->getMessage(),
-        ], 500);
     }
-}
 
+    // 3. DELETE /users/{id}
+    // Delete a user
+    public function destroy(string $id)
+    {
+        try {
+            if (!preg_match('/^[a-f\d]{24}$/i', $id)) {
+                return response()->json([
+                    'message' => 'Invalid user ID',
+                ], 400);
+            }
 
-public function myContests(Request $request)
-{
-    $email = $request->query('email');
+            $collection = DB::connection('mongodb')->getCollection('users');
 
-    $collection = DB::connection('mongodb')
-        ->getCollection('contests');
+            $result = $collection->deleteOne([
+                '_id' => new ObjectId($id),
+            ]);
 
-    $result = $collection->find([
-        'ownerEmail' => $email,
-    ]);
+            if ($result->getDeletedCount() === 0) {
+                return response()->json([
+                    'message' => 'user not found',
+                ]);
+            }
 
-    return response()->json(
-        iterator_to_array($result, false)
-    );
-}
-
-
-public function deleteContest(Request $request, string $id)
-{
-    try {
-        if (!preg_match('/^[a-f\d]{24}$/i', $id)) {
             return response()->json([
-                'message' => 'Invalid contest ID',
-            ], 400);
+                'acknowledged' => $result->isAcknowledged(),
+                'deletedCount' => $result->getDeletedCount(),
+            ]);
+
+        } catch (\Throwable $error) {
+            return response()->json([
+                'message' => 'Server error occurred',
+            ], 500);
         }
+    }
 
-        $email = $request->query('email');
+    // 4. PATCH /users/role/{id}
+    // Update user role (Admin only)
+    public function updateRole(Request $request, string $id)
+    {
+        $email = $request->attributes->get('firebase_email');
 
-        $collection = DB::connection('mongodb')
-            ->getCollection('contests');
+        $collection = DB::connection('mongodb')->getCollection('users');
 
-        $result = $collection->deleteOne([
-            '_id' => new \MongoDB\BSON\ObjectId($id),
-            'ownerEmail' => $email,
+        // Verify admin
+        $admin = $collection->findOne([
+            'email' => $email,
+            'role' => 'admin',
         ]);
 
-        if ($result->getDeletedCount() === 0) {
+        if (!$admin) {
             return response()->json([
-                'message' => 'Contest not found or unauthorized',
-            ], 404);
-        }
-
-        return response()->json([
-            'message' => 'Contest deleted successfully',
-        ]);
-
-    } catch (\Throwable $error) {
-        return response()->json([
-            'message' => 'Server error',
-            'error' => $error->getMessage(),
-        ], 500);
-    }
-}
-
-public function updateContest(Request $request, string $id)
-{
-    try {
-        if (!preg_match('/^[a-f\d]{24}$/i', $id)) {
-            return response()->json([
-                'message' => 'Invalid contest ID',
-            ], 400);
+                'message' => 'forbidden access',
+            ], 403);
         }
 
         $data = $request->validate([
-            'contestName' => 'sometimes|string',
-            'contestType' => 'sometimes|string',
-            'price' => 'sometimes|numeric',
-            'prizeMoney' => 'sometimes|numeric',
-            'instruction' => 'sometimes|string',
-            'description' => 'sometimes|string',
-            'deadline' => 'sometimes',
+            'role' => 'required|in:user,creator,admin',
         ]);
 
-        $email = $request->query('email');
+        try {
+            if (!preg_match('/^[a-f\d]{24}$/i', $id)) {
+                return response()->json([
+                    'message' => 'Invalid user ID',
+                ], 400);
+            }
 
-        $collection = DB::connection('mongodb')
-            ->getCollection('contests');
+            $objectId = new ObjectId($id);
+
+            $user = $collection->findOne([
+                '_id' => $objectId,
+            ]);
+
+            if (!$user) {
+                return response()->json([
+                    'message' => 'user not found',
+                ]);
+            }
+
+            $result = $collection->updateOne(
+                ['_id' => $objectId],
+                [
+                    '$set' => [
+                        'role' => $data['role'],
+                        'status' => 'approved',
+                    ],
+                ]
+            );
+
+            return response()->json([
+                'acknowledged' => $result->isAcknowledged(),
+                'matchedCount' => $result->getMatchedCount(),
+                'modifiedCount' => $result->getModifiedCount(),
+            ]);
+
+        } catch (\Throwable $error) {
+            return response()->json([
+                'message' => 'Server error occurred',
+            ], 500);
+        }
+    }
+
+    // 5. GET /users/role
+    // Get logged-in user's role
+    public function role(Request $request)
+    {
+        $email = $request->attributes->get('firebase_email');
+
+        $collection = DB::connection('mongodb')->getCollection('users');
+
+        $user = $collection->findOne([
+            'email' => $email,
+        ]);
+
+        return response()->json([
+            'role' => $user['role'] ?? null,
+            'status' => $user['status'] ?? null,
+        ]);
+    }
+
+    // 6. PATCH /users/apply-creator/{email}
+    // Apply for creator role
+    public function applyCreator(Request $request, string $email)
+    {
+        $loggedInEmail = $request->attributes->get('firebase_email');
+
+        // User can apply only for their own account
+        if (strtolower($loggedInEmail ?? '') !== strtolower($email)) {
+            return response()->json([
+                'message' => 'You can only apply for your own account',
+            ], 403);
+        }
+
+        $collection = DB::connection('mongodb')->getCollection('users');
 
         $result = $collection->updateOne(
+            ['email' => $email],
             [
-                '_id' => new \MongoDB\BSON\ObjectId($id),
-                'ownerEmail' => $email,
-            ],
-            [
-                '$set' => $data,
+                '$set' => [
+                    'status' => 'pending_creator',
+                ],
             ]
         );
 
         if ($result->getMatchedCount() === 0) {
             return response()->json([
-                'message' => 'Contest not found or unauthorized',
+                'message' => 'User not found',
             ], 404);
         }
 
         return response()->json([
-            'message' => 'Contest updated successfully',
+            'acknowledged' => $result->isAcknowledged(),
+            'matchedCount' => $result->getMatchedCount(),
             'modifiedCount' => $result->getModifiedCount(),
         ]);
-
-    } catch (\Throwable $error) {
-        return response()->json([
-            'message' => 'Server error',
-            'error' => $error->getMessage(),
-        ], 500);
     }
-}
 
+    // 7. GET /admin-stats
+    // Admin dashboard statistics
+    public function adminStats(Request $request)
+    {
+        $email = $request->attributes->get('firebase_email');
 
+        $userCollection = DB::connection('mongodb')->getCollection('users');
+        $contestCollection = DB::connection('mongodb')->getCollection('contests');
+        $submissionsCollection = DB::connection('mongodb')->getCollection('submissions');
+
+        // Verify admin
+        $admin = $userCollection->findOne([
+            'email' => $email,
+            'role' => 'admin',
+        ]);
+
+        if (!$admin) {
+            return response()->json([
+                'message' => 'forbidden access',
+            ], 403);
+        }
+
+        // User statistics
+        $totalUsers = $userCollection->countDocuments();
+
+        $totalCreators = $userCollection->countDocuments([
+            'role' => 'creator',
+        ]);
+
+        $generalUsers = $userCollection->countDocuments([
+            'role' => 'user',
+        ]);
+
+        // Contest statistics
+        $totalContests = $contestCollection->countDocuments();
+
+        $activeContests = $contestCollection->countDocuments([
+            'status' => 'accepted',
+        ]);
+
+        // Total revenue
+        $revenueResult = $submissionsCollection->aggregate([
+            [
+                '$group' => [
+                    '_id' => null,
+                    'totalPrice' => [
+                        '$sum' => '$price',
+                    ],
+                ],
+            ],
+        ]);
+
+        $revenueData = iterator_to_array($revenueResult, false);
+
+        $revenue = $revenueData[0]['totalPrice'] ?? 0;
+
+        // User growth by month
+        $growthResult = $userCollection->aggregate([
+            [
+                '$group' => [
+                    '_id' => [
+                        '$dateToString' => [
+                            'format' => '%Y-%m',
+                            'date' => '$createdAt',
+                        ],
+                    ],
+                    'count' => [
+                        '$sum' => 1,
+                    ],
+                ],
+            ],
+            [
+                '$sort' => [
+                    '_id' => 1,
+                ],
+            ],
+            [
+                '$limit' => 6,
+            ],
+        ]);
+
+        $userGrowth = iterator_to_array($growthResult, false);
+
+        $monthNames = [
+            1 => 'Jan',
+            2 => 'Feb',
+            3 => 'Mar',
+            4 => 'Apr',
+            5 => 'May',
+            6 => 'Jun',
+            7 => 'Jul',
+            8 => 'Aug',
+            9 => 'Sep',
+            10 => 'Oct',
+            11 => 'Nov',
+            12 => 'Dec',
+        ];
+
+        $formattedGrowth = [];
+
+        foreach ($userGrowth as $item) {
+            $parts = explode('-', $item['_id']);
+
+            $monthNumber = (int) $parts[1];
+
+            $formattedGrowth[] = [
+                'month' => $monthNames[$monthNumber],
+                'users' => $item['count'],
+            ];
+        }
+
+        return response()->json([
+            'totalUsers' => $totalUsers,
+            'generalUsers' => $generalUsers,
+            'totalCreators' => $totalCreators,
+            'totalContests' => $totalContests,
+            'activeContests' => $activeContests,
+            'revenue' => $revenue,
+            'growth' => $formattedGrowth,
+        ]);
+    }
 }

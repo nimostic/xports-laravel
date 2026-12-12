@@ -4,6 +4,7 @@
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\ContestController;
+use App\Http\Controllers\Api\SubmissionController;
 
 // ================= USER APIs =================
 
@@ -70,3 +71,13 @@ Route::delete('/admin/contests/{id}', [
     ContestController::class,
     'adminDestroy'
 ])->middleware('firebase');
+
+
+
+// ================= SUBMISSION APIs =================
+Route::post('/submissions/task', [SubmissionController::class, 'storeTask'])
+    ->middleware('firebase');
+
+Route::get('/submissions/check-registration', [SubmissionController::class, 'checkRegistration']);
+
+Route::get('/contests/{contestId}/submissions', [SubmissionController::class, 'contestSubmissions']);

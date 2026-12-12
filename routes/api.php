@@ -3,6 +3,7 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\ContestController;
 
 // ================= USER APIs =================
 
@@ -35,3 +36,37 @@ Route::get('/admin-stats', [UserController::class, 'adminStats'])
 
 
 // ================= CONTEST APIs =================
+
+// Create contest
+Route::post('/contests', [ContestController::class, 'store'])
+    ->middleware('firebase');
+
+// Get all contests
+Route::get('/contests', [ContestController::class, 'index']);
+
+// Get single contest
+Route::get('/contests/{id}', [ContestController::class, 'show']);
+
+// Get my contests
+Route::get('/my-contests', [ContestController::class, 'myContests'])
+    ->middleware('firebase');
+
+// Delete own contest
+Route::delete('/contests/{id}', [ContestController::class, 'destroy'])
+    ->middleware('firebase');
+
+// Update own contest
+Route::patch('/contests/{id}', [ContestController::class, 'update'])
+    ->middleware('firebase');
+
+// Admin: approve or reject contest
+Route::patch('/pending-contests/{contestId}', [
+    ContestController::class,
+    'updateStatus'
+])->middleware('firebase');
+
+// Admin: delete contest
+Route::delete('/admin/contests/{id}', [
+    ContestController::class,
+    'adminDestroy'
+])->middleware('firebase');

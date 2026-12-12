@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\Api\ContestController;
 use App\Http\Controllers\Api\SubmissionController;
+use App\Http\Controllers\Api\PaymentController;
 
 // ================= USER APIs =================
 
@@ -81,3 +82,24 @@ Route::post('/submissions/task', [SubmissionController::class, 'storeTask'])
 Route::get('/submissions/check-registration', [SubmissionController::class, 'checkRegistration']);
 
 Route::get('/contests/{contestId}/submissions', [SubmissionController::class, 'contestSubmissions']);
+
+
+
+// ================= PAYMENT APIs =================
+// Payment APIs
+Route::post('/create-checkout-session', [PaymentController::class, 'createCheckoutSession']);
+
+Route::get('/checkout-session/{sessionId}', [PaymentController::class, 'checkoutSession']);
+
+Route::post('/payment-success', [PaymentController::class, 'paymentSuccess']);
+
+
+// ================= TEST APIs =================
+Route::get('/top-performers', [UserController::class, 'topPerformers']);
+
+Route::get('/participate', [UserController::class, 'participate']);
+
+Route::get('/winners', [UserController::class, 'winners']);
+
+Route::patch('/declare-winner/{contestId}', [UserController::class, 'declareWinner'])
+    ->middleware('firebase');
